@@ -179,8 +179,11 @@ Notice that the structure of the metadata should be given exactly as above (with
 --]]
 
 -- require("mobdebug").start()
-require("mobdebug").start()
-local socket_url = require 'socket.url'
+
+--- Percent-encodes text for use in a URL. Slashes are kept, as in DOIs.
+local function url_escape(s)
+  return (s:gsub("[^%w%-%._~/]", function(c) return string.format("%%%02X", c:byte()) end))
+end
 
 ------------------------ General configuration ------------------------
 
@@ -235,14 +238,16 @@ local LINKS = {
 --- Merges two tables, with the second table taking precedence over the first if keys are shared.
 -- @param table First table
 -- @param table Second table
+-- An entry of the second table is a URL or a table of settings (url, before...)
 -- @return Merged table
 local function merge_tables(t1, t2)
   local res = {}
   
   for k,v in pairs(t1) do res[k] = v end
   for k,v in pairs(t2) do
-    if type(v) == table then
-      res[k] = {table.unpack(v)}
+    if pandoc.utils.type(v) == "table" then
+      res[k] = {}
+      for name, value in pairs(v) do res[k][name] = pandoc.utils.stringify(value) end
     else
       res[k] = pandoc.utils.stringify(v)
     end
@@ -331,7 +336,7 @@ local function render_link(link_config, query, span, class)
   classes = {class = join_pandoc_list({classes, FILTERNAME}), target="_blank"}
   -- encode query if necessary 
   -- TODO: encode if text contains special characters or spaces
-  query = socket_url.escape(query) or query
+  query = url_escape(query)
   -- Process before/after to create the display text
   local display_text = before .. title .. after
 
@@ -340,9 +345,11 @@ local function render_link(link_config, query, span, class)
 
   --- If a template exists for the config then substitute
   --- the url and query hard-coded in it
-  if link_config.template then 
-    final_url = string.gsub(link_config.template, "%%url%%", url)  
-    final_url = string.gsub(final_url, "%%query%%", query)
+  local template = span.attributes and span.attributes.template or link_config.template
+  if template then 
+    -- Functions as replacements, because "%" is special in a replacement string
+    final_url = template:gsub("%%url%%", function() return url end)
+    final_url = final_url:gsub("%%query%%", function() return query end)
   end
   -- TODO: Create a template to render the URL 
   local link = pandoc.Link(
@@ -413,7 +420,9 @@ function process_cite(cite)
     local class = citation.id
     local link_config = LINKS[class]
     local query = citation.prefix or ""
-    local title = pandoc.utils.stringify(citation.suffix) or ""
+    local title = pandoc.utils.stringify(citation.suffix)
+    -- Without a title, show the query
+    if title == "" then title = pandoc.utils.stringify(query) end
     -- Render link
     local result = render_link(link_config, query, title, class)
 
